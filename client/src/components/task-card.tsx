@@ -1,0 +1,99 @@
+import { Button } from "@/components/ui/button";
+import { Card, CardContent } from "@/components/ui/card";
+
+interface Task {
+  id: string;
+  title: string;
+  description: string;
+  category: string;
+  points: number;
+  icon: string;
+  color: string;
+  duration?: string;
+  url?: string;
+  isCompleted: boolean;
+}
+
+interface TaskCardProps {
+  task: Task;
+  onComplete: () => void;
+  isLoading: boolean;
+  "data-testid"?: string;
+}
+
+export function TaskCard({ task, onComplete, isLoading, ...props }: TaskCardProps) {
+  const handleComplete = () => {
+    // If task has a URL, open it first
+    if (task.url) {
+      window.open(task.url, '_blank');
+    }
+    onComplete();
+  };
+
+  return (
+    <Card 
+      className={`glass-card task-hover ${task.isCompleted ? 'opacity-60' : ''}`} 
+      {...props}
+    >
+      <CardContent className="p-6">
+        <div className="flex items-start justify-between">
+          <div className="flex items-start space-x-4">
+            <div className={`w-12 h-12 bg-gradient-to-br ${task.color} rounded-lg flex items-center justify-center flex-shrink-0`}>
+              <i className={`${task.icon} text-white text-lg`}></i>
+            </div>
+            <div className="flex-1">
+              <h3 className="font-semibold text-lg mb-1" data-testid={`${props["data-testid"]}-title`}>
+                {task.title}
+              </h3>
+              <p className="text-muted-foreground text-sm mb-3" data-testid={`${props["data-testid"]}-description`}>
+                {task.description}
+              </p>
+              <div className="flex items-center space-x-4">
+                <div className="flex items-center space-x-1">
+                  <i className="fas fa-star text-yellow-400 text-sm"></i>
+                  <span className="text-sm font-medium text-yellow-400" data-testid={`${props["data-testid"]}-points`}>
+                    +{task.points} points
+                  </span>
+                </div>
+                {task.duration && (
+                  <div className="flex items-center space-x-1">
+                    <i className="fas fa-clock text-muted-foreground text-sm"></i>
+                    <span className="text-sm text-muted-foreground" data-testid={`${props["data-testid"]}-duration`}>
+                      {task.duration}
+                    </span>
+                  </div>
+                )}
+                {task.isCompleted && (
+                  <div className="flex items-center space-x-1">
+                    <i className="fas fa-check-circle text-green-500 text-sm"></i>
+                    <span className="text-sm text-green-500">Completed</span>
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+          
+          {task.isCompleted ? (
+            <div className="px-4 py-2 bg-green-500/20 text-green-400 rounded-lg text-sm font-medium">
+              <i className="fas fa-check mr-1"></i>
+              Done
+            </div>
+          ) : (
+            <Button
+              onClick={handleComplete}
+              disabled={isLoading}
+              className="bg-primary hover:bg-primary/90 text-primary-foreground"
+              data-testid={`${props["data-testid"]}-complete-button`}
+            >
+              {isLoading ? (
+                <div className="animate-spin rounded-full h-4 w-4 border-2 border-current border-t-transparent"></div>
+              ) : (
+                'Complete'
+              )}
+            </Button>
+          )}
+        </div>
+      </CardContent>
+    </Card>
+  );
+}
