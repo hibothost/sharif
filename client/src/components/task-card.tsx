@@ -1,33 +1,50 @@
+import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
+import { TaskVerificationModal } from "./task-verification-modal";
+import { useTaskVerificationInfo, useCompleteVerifiedTask, useStartVerification } from "@/hooks/useVerification";
+import { Task } from "@shared/schema";
 
-interface Task {
-  id: string;
-  title: string;
-  description: string;
-  category: string;
-  points: number;
-  icon: string;
-  color: string;
-  duration?: string;
-  url?: string;
+interface TaskWithCompletion extends Task {
   isCompleted: boolean;
 }
 
 interface TaskCardProps {
-  task: Task;
+  task: TaskWithCompletion;
   onComplete: () => void;
   isLoading: boolean;
   "data-testid"?: string;
 }
 
 export function TaskCard({ task, onComplete, isLoading, ...props }: TaskCardProps) {
-  const handleComplete = () => {
+  const [showVerificationModal, setShowVerificationModal] = useState(false);
+  
+  // Get verification info for this task
+  const verificationInfo = useTaskVerificationInfo(task.id, task.verificationType || "none");
+  const completeVerifiedTaskMutation = useCompleteVerifiedTask();
+  const startVerificationMutation = useStartVerification();
+
+  const handleTaskAction = () => {
     // If task has a URL, open it first
     if (task.url) {
       window.open(task.url, '_blank');
     }
-    onComplete();
+
+    if (verificationInfo.canCompleteDirectly) {
+      // No verification needed - complete directly
+      onComplete();
+    } else if (verificationInfo.canStartVerification) {
+      // Need to start verification process
+      setShowVerificationModal(true);
+    } else if (verificationInfo.canCompleteVerified) {
+      // Verification completed - can claim reward
+      completeVerifiedTaskMutation.mutate(task.id);
+    }
+  };
+
+  const handleVerificationStart = () => {
+    // Refresh verification info after starting verification
+    verificationInfo.canStartVerification; // This will trigger a refetch
   };
 
   return (
@@ -69,6 +86,24 @@ export function TaskCard({ task, onComplete, isLoading, ...props }: TaskCardProp
                     <span className="text-sm text-green-500">Completed</span>
                   </div>
                 )}
+                {verificationInfo.requiresVerification && !task.isCompleted && (
+                  <div className="flex items-center space-x-1">
+                    <i className="fas fa-shield-alt text-blue-400 text-sm"></i>
+                    <span className="text-sm text-blue-400">Requires Verification</span>
+                  </div>
+                )}
+                {verificationInfo.isPendingVerification && (
+                  <div className="flex items-center space-x-1">
+                    <i className="fas fa-clock text-yellow-400 text-sm"></i>
+                    <span className="text-sm text-yellow-400">Verification Pending</span>
+                  </div>
+                )}
+                {verificationInfo.isVerificationFailed && (
+                  <div className="flex items-center space-x-1">
+                    <i className="fas fa-exclamation-triangle text-red-400 text-sm"></i>
+                    <span className="text-sm text-red-400">Verification Failed</span>
+                  </div>
+                )}
               </div>
             </div>
           </div>
@@ -80,19 +115,43 @@ export function TaskCard({ task, onComplete, isLoading, ...props }: TaskCardProp
             </div>
           ) : (
             <Button
-              onClick={handleComplete}
-              disabled={isLoading}
+              onClick={handleTaskAction}
+              disabled={isLoading || completeVerifiedTaskMutation.isPending || verificationInfo.isLoadingVerification}
               className="bg-primary hover:bg-primary/90 text-primary-foreground"
               data-testid={`${props["data-testid"]}-complete-button`}
             >
-              {isLoading ? (
+              {(isLoading || completeVerifiedTaskMutation.isPending || verificationInfo.isLoadingVerification) ? (
                 <div className="animate-spin rounded-full h-4 w-4 border-2 border-current border-t-transparent"></div>
+              ) : verificationInfo.canCompleteVerified ? (
+                <>
+                  <i className="fas fa-gift mr-1"></i>
+                  Claim Reward
+                </>
+              ) : verificationInfo.isPendingVerification ? (
+                <>
+                  <i className="fas fa-clock mr-1"></i>
+                  Pending
+                </>
+              ) : verificationInfo.requiresVerification ? (
+                <>
+                  <i className="fas fa-shield-alt mr-1"></i>
+                  Verify
+                </>
               ) : (
                 'Complete'
               )}
             </Button>
           )}
         </div>
+
+        {/* Verification Modal */}
+        <TaskVerificationModal
+          isOpen={showVerificationModal}
+          onClose={() => setShowVerificationModal(false)}
+          task={task}
+          onVerificationStart={handleVerificationStart}
+          existingVerification={verificationInfo.verification}
+        />
       </CardContent>
     </Card>
   );

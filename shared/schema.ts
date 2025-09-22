@@ -58,6 +58,16 @@ export const taskStatusEnum = pgEnum("task_status", [
   "completed"
 ]);
 
+// Task verification types
+export const taskVerificationEnum = pgEnum("task_verification", [
+  "none",        // No verification needed (instant completion)
+  "social",      // Social media verification (Twitter follow, etc.)
+  "discord",     // Discord server join verification
+  "telegram",    // Telegram channel join verification
+  "wallet",      // Wallet connection verification
+  "manual"       // Manual admin review
+]);
+
 // Tasks table
 export const tasks = pgTable("tasks", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
@@ -70,6 +80,9 @@ export const tasks = pgTable("tasks", {
   duration: varchar("duration"),
   url: varchar("url"),
   isActive: boolean("is_active").default(true).notNull(),
+  verificationType: taskVerificationEnum("verification_type").default("none").notNull(),
+  verificationData: jsonb("verification_data"), // Store verification requirements (usernames to follow, server IDs, etc.)
+  verificationInstructions: text("verification_instructions"), // Instructions for users on how to complete verification
   createdAt: timestamp("created_at").defaultNow(),
   updatedAt: timestamp("updated_at").defaultNow(),
 });
@@ -81,6 +94,26 @@ export const userTasks = pgTable("user_tasks", {
   taskId: varchar("task_id").references(() => tasks.id).notNull(),
   completedAt: timestamp("completed_at").defaultNow(),
   pointsEarned: integer("points_earned").notNull(),
+});
+
+// Task verification status
+export const taskVerificationStatusEnum = pgEnum("verification_status", [
+  "pending",     // Verification requested but not checked
+  "verified",    // Verification successful
+  "failed",      // Verification failed
+  "manual"       // Requires manual review
+]);
+
+// Task verifications
+export const taskVerifications = pgTable("task_verifications", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  userId: varchar("user_id").references(() => users.id).notNull(),
+  taskId: varchar("task_id").references(() => tasks.id).notNull(),
+  status: taskVerificationStatusEnum("status").default("pending").notNull(),
+  verificationData: jsonb("verification_data"), // Store verification proof/responses
+  attemptedAt: timestamp("attempted_at").defaultNow(),
+  verifiedAt: timestamp("verified_at"),
+  failureReason: text("failure_reason"),
 });
 
 // User referrals
@@ -140,6 +173,8 @@ export type UserTask = typeof userTasks.$inferSelect;
 export type InsertUserTask = typeof userTasks.$inferInsert;
 export type Referral = typeof referrals.$inferSelect;
 export type InsertReferral = typeof referrals.$inferInsert;
+export type TaskVerification = typeof taskVerifications.$inferSelect;
+export type InsertTaskVerification = typeof taskVerifications.$inferInsert;
 
 // Schemas
 export const insertUserSchema = createInsertSchema(users).omit({
@@ -162,4 +197,10 @@ export const insertUserTaskSchema = createInsertSchema(userTasks).omit({
 export const insertReferralSchema = createInsertSchema(referrals).omit({
   id: true,
   createdAt: true,
+});
+
+export const insertTaskVerificationSchema = createInsertSchema(taskVerifications).omit({
+  id: true,
+  attemptedAt: true,
+  verifiedAt: true,
 });

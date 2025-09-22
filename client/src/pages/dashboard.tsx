@@ -39,6 +39,14 @@ interface LeaderboardUser {
   rank: number;
 }
 
+interface ReferralTier {
+  currentTier: number;
+  referralCount: number;
+  currentBonus: number;
+  nextTierAt: number;
+  nextTierBonus: number;
+}
+
 export default function Dashboard() {
   const { user, isLoading: authLoading } = useAuth();
   const { toast } = useToast();
@@ -56,6 +64,11 @@ export default function Dashboard() {
 
   const { data: leaderboard = [] } = useQuery<LeaderboardUser[]>({
     queryKey: ["/api/leaderboard"],
+    retry: false,
+  });
+
+  const { data: referralTier } = useQuery<ReferralTier>({
+    queryKey: ["/api/user/referral-tier"],
     retry: false,
   });
 
@@ -320,13 +333,59 @@ export default function Dashboard() {
               </CardContent>
             </Card>
 
-            {/* Referral Card */}
+            {/* Enhanced Referral Card */}
             <Card className="glass-card">
               <CardHeader>
-                <CardTitle>Invite Friends</CardTitle>
+                <CardTitle className="flex items-center justify-between">
+                  <span>Invite Friends</span>
+                  {referralTier && (
+                    <div className="flex items-center space-x-1">
+                      <i className="fas fa-crown text-yellow-400 text-sm"></i>
+                      <span className="text-sm font-medium text-yellow-400">
+                        Tier {referralTier.currentTier}
+                      </span>
+                    </div>
+                  )}
+                </CardTitle>
               </CardHeader>
-              <CardContent className="space-y-3">
-                <p className="text-sm text-muted-foreground">Earn 1000 points for each friend who joins!</p>
+              <CardContent className="space-y-4">
+                {referralTier && (
+                  <div className="space-y-3">
+                    <div className="flex justify-between items-center">
+                      <span className="text-sm text-muted-foreground">Current Reward</span>
+                      <span className="text-sm font-medium text-green-400">
+                        {referralTier.currentBonus.toLocaleString()} points
+                      </span>
+                    </div>
+                    
+                    <div>
+                      <div className="flex justify-between items-center mb-2">
+                        <span className="text-sm text-muted-foreground">Progress to Next Tier</span>
+                        <span className="text-sm font-medium">
+                          {referralTier.referralCount} / {referralTier.nextTierAt}
+                        </span>
+                      </div>
+                      <div className="w-full bg-secondary rounded-full h-2">
+                        <div 
+                          className="bg-gradient-to-r from-green-400 to-green-600 h-2 rounded-full" 
+                          style={{ 
+                            width: `${Math.min((referralTier.referralCount / referralTier.nextTierAt) * 100, 100)}%` 
+                          }}
+                        ></div>
+                      </div>
+                      <div className="text-xs text-muted-foreground mt-1">
+                        Next tier: {referralTier.nextTierBonus.toLocaleString()} points per referral
+                      </div>
+                    </div>
+                  </div>
+                )}
+                
+                <p className="text-sm text-muted-foreground">
+                  {referralTier ? 
+                    `Tier ${referralTier.currentTier} - Earn ${referralTier.currentBonus.toLocaleString()} points per referral!` : 
+                    'Earn points for each friend who joins!'
+                  }
+                </p>
                 
                 {user.referralCode && (
                   <>
@@ -351,7 +410,7 @@ export default function Dashboard() {
                       data-testid="button-share-referral"
                     >
                       <i className="fas fa-share mr-2"></i>
-                      Share Link
+                      Share Link & Earn {referralTier?.currentBonus.toLocaleString() || '1,000'} Points
                     </Button>
                   </>
                 )}

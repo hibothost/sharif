@@ -3,6 +3,7 @@ import {
   tasks,
   userTasks,
   referrals,
+  taskVerifications,
   type User,
   type UpsertUser,
   type Task,
@@ -50,6 +51,19 @@ export interface IStorage {
   createReferral(referral: InsertReferral): Promise<Referral>;
   getUserReferrals(userId: string): Promise<Referral[]>;
   generateReferralCode(userId: string): Promise<string>;
+  getReferralTierInfo(userId: string): Promise<{
+    currentTier: number;
+    referralCount: number;
+    currentBonus: number;
+    nextTierAt: number;
+    nextTierBonus: number;
+  }>;
+  
+  // Task verification operations
+  createVerificationRequest(userId: string, taskId: string, verificationData?: any): Promise<any>;
+  getVerificationStatus(userId: string, taskId: string): Promise<any>;
+  updateVerificationStatus(verificationId: string, status: string, verifiedAt?: Date, failureReason?: string): Promise<any>;
+  completeVerifiedTask(userId: string, taskId: string, verificationId: string): Promise<UserTask>;
 }
 
 export class DatabaseStorage implements IStorage {
@@ -192,18 +206,41 @@ export class DatabaseStorage implements IStorage {
     }));
   }
 
+  // Calculate referral bonus based on tier system
+  private calculateReferralBonus(referralCount: number): number {
+    const baseReward = 1000;
+    const bonusMultiplier = Math.floor(referralCount / 5); // Bonus every 5 referrals
+    const tierBonus = bonusMultiplier * 500; // +500 points per tier
+    return Math.min(baseReward + tierBonus, 3000); // Cap at 3000 points
+  }
+
   // Referral operations
   async createReferral(referral: InsertReferral): Promise<Referral> {
+    // Get current referral count for bonus calculation
+    const [currentCount] = await db
+      .select({ count: count() })
+      .from(referrals)
+      .where(eq(referrals.referrerId, referral.referrerId));
+
+    // Calculate bonus points based on tier
+    const bonusPoints = this.calculateReferralBonus(currentCount.count);
+    
+    // Create referral with calculated bonus
+    const enhancedReferral = {
+      ...referral,
+      pointsEarned: bonusPoints,
+    };
+
     const [newReferral] = await db
       .insert(referrals)
-      .values(referral)
+      .values(enhancedReferral)
       .returning();
 
     // Award points to referrer
     await db
       .update(users)
       .set({
-        points: sql`${users.points} + ${referral.pointsEarned}`,
+        points: sql`${users.points} + ${bonusPoints}`,
         updatedAt: new Date(),
       })
       .where(eq(users.id, referral.referrerId));
@@ -228,6 +265,114 @@ export class DatabaseStorage implements IStorage {
       .where(eq(users.id, userId));
     
     return referralCode;
+  }
+
+  async getReferralTierInfo(userId: string): Promise<{
+    currentTier: number;
+    referralCount: number;
+    currentBonus: number;
+    nextTierAt: number;
+    nextTierBonus: number;
+  }> {
+    const [referralCount] = await db
+      .select({ count: count() })
+      .from(referrals)
+      .where(eq(referrals.referrerId, userId));
+
+    const currentTier = Math.floor(referralCount.count / 5) + 1;
+    const currentBonus = this.calculateReferralBonus(referralCount.count);
+    const nextTierAt = Math.ceil(referralCount.count / 5) * 5;
+    const nextTierBonus = this.calculateReferralBonus(nextTierAt);
+
+    return {
+      currentTier,
+      referralCount: referralCount.count,
+      currentBonus,
+      nextTierAt: nextTierAt === referralCount.count ? nextTierAt + 5 : nextTierAt,
+      nextTierBonus: nextTierAt === referralCount.count ? this.calculateReferralBonus(nextTierAt + 5) : nextTierBonus,
+    };
+  }
+
+  // Task verification operations
+  async createVerificationRequest(userId: string, taskId: string, verificationData?: any): Promise<any> {
+    const [verification] = await db
+      .insert(taskVerifications)
+      .values({
+        userId,
+        taskId,
+        status: "pending",
+        verificationData,
+      })
+      .returning();
+    
+    return verification;
+  }
+
+  async getVerificationStatus(userId: string, taskId: string): Promise<any> {
+    const [verification] = await db
+      .select()
+      .from(taskVerifications)
+      .where(and(eq(taskVerifications.userId, userId), eq(taskVerifications.taskId, taskId)))
+      .orderBy(desc(taskVerifications.attemptedAt))
+      .limit(1);
+    
+    return verification;
+  }
+
+  async updateVerificationStatus(verificationId: string, status: string, verifiedAt?: Date, failureReason?: string): Promise<any> {
+    const [verification] = await db
+      .update(taskVerifications)
+      .set({
+        status: status as any,
+        verifiedAt,
+        failureReason,
+      })
+      .where(eq(taskVerifications.id, verificationId))
+      .returning();
+    
+    return verification;
+  }
+
+  async completeVerifiedTask(userId: string, taskId: string, verificationId: string): Promise<UserTask> {
+    // Get task points
+    const task = await this.getTask(taskId);
+    if (!task) {
+      throw new Error("Task not found");
+    }
+
+    // Verify the verification is successful
+    const verification = await db
+      .select()
+      .from(taskVerifications)
+      .where(and(eq(taskVerifications.id, verificationId), eq(taskVerifications.status, "verified")))
+      .limit(1);
+
+    if (verification.length === 0) {
+      throw new Error("Verification not found or not verified");
+    }
+
+    // Complete the task (similar to original completeTask but with verification check)
+    const userTask = {
+      userId,
+      taskId,
+      pointsEarned: task.points,
+    };
+
+    const [completedTask] = await db
+      .insert(userTasks)
+      .values(userTask)
+      .returning();
+
+    // Update user points
+    await db
+      .update(users)
+      .set({
+        points: sql`${users.points} + ${task.points}`,
+        updatedAt: new Date(),
+      })
+      .where(eq(users.id, userId));
+
+    return completedTask;
   }
 }
 

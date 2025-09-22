@@ -77,11 +77,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
     }
   });
 
-  // Complete task
-  app.post('/api/tasks/:taskId/complete', isAuthenticated, async (req: any, res) => {
+  // Start task verification
+  app.post('/api/tasks/:taskId/verify', isAuthenticated, async (req: any, res) => {
     try {
       const userId = req.user.claims.sub;
       const { taskId } = req.params;
+      const { verificationData } = req.body;
       
       // Check if task exists
       const task = await storage.getTask(taskId);
@@ -95,7 +96,110 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(400).json({ message: "Task already completed" });
       }
       
-      // Complete the task
+      // Check if verification is already pending or completed
+      const existingVerification = await storage.getVerificationStatus(userId, taskId);
+      if (existingVerification && (existingVerification.status === "pending" || existingVerification.status === "verified")) {
+        return res.status(400).json({ 
+          message: "Verification already in progress or completed",
+          verification: existingVerification 
+        });
+      }
+      
+      // Create verification request
+      const verification = await storage.createVerificationRequest(userId, taskId, verificationData);
+      
+      res.json({ 
+        message: "Verification request created", 
+        verification,
+        requiresManualReview: task.verificationType === "manual"
+      });
+    } catch (error) {
+      console.error("Error starting verification:", error);
+      res.status(500).json({ message: "Failed to start verification" });
+    }
+  });
+
+  // Get verification status
+  app.get('/api/tasks/:taskId/verification', isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const { taskId } = req.params;
+      
+      const verification = await storage.getVerificationStatus(userId, taskId);
+      if (!verification) {
+        return res.status(404).json({ message: "No verification found" });
+      }
+      
+      res.json({ verification });
+    } catch (error) {
+      console.error("Error getting verification status:", error);
+      res.status(500).json({ message: "Failed to get verification status" });
+    }
+  });
+
+  // Complete verified task
+  app.post('/api/tasks/:taskId/complete-verified', isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const { taskId } = req.params;
+      
+      // Get verification status
+      const verification = await storage.getVerificationStatus(userId, taskId);
+      if (!verification) {
+        return res.status(400).json({ message: "No verification found" });
+      }
+      
+      if (verification.status !== "verified") {
+        return res.status(400).json({ 
+          message: "Task verification is not completed", 
+          status: verification.status 
+        });
+      }
+      
+      // Check if already completed
+      const isCompleted = await storage.isTaskCompleted(userId, taskId);
+      if (isCompleted) {
+        return res.status(400).json({ message: "Task already completed" });
+      }
+      
+      // Complete the verified task
+      const userTask = await storage.completeVerifiedTask(userId, taskId, verification.id);
+      
+      res.json({ message: "Verified task completed successfully", userTask });
+    } catch (error) {
+      console.error("Error completing verified task:", error);
+      res.status(500).json({ message: "Failed to complete verified task" });
+    }
+  });
+
+  // Complete task (updated to handle verification requirements)
+  app.post('/api/tasks/:taskId/complete', isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const { taskId } = req.params;
+      
+      // Check if task exists
+      const task = await storage.getTask(taskId);
+      if (!task) {
+        return res.status(404).json({ message: "Task not found" });
+      }
+      
+      // Check if task requires verification
+      if (task.verificationType !== "none") {
+        return res.status(400).json({ 
+          message: "This task requires verification. Use /verify endpoint first.",
+          requiresVerification: true,
+          verificationType: task.verificationType
+        });
+      }
+      
+      // Check if already completed
+      const isCompleted = await storage.isTaskCompleted(userId, taskId);
+      if (isCompleted) {
+        return res.status(400).json({ message: "Task already completed" });
+      }
+      
+      // Complete the task directly (no verification needed)
       const userTask = await storage.completeTask({
         userId,
         taskId,
@@ -142,6 +246,18 @@ export async function registerRoutes(app: Express): Promise<Server> {
     } catch (error) {
       console.error("Error fetching referrals:", error);
       res.status(500).json({ message: "Failed to fetch referrals" });
+    }
+  });
+
+  // Get referral tier information
+  app.get('/api/user/referral-tier', isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.claims.sub;
+      const tierInfo = await storage.getReferralTierInfo(userId);
+      res.json(tierInfo);
+    } catch (error) {
+      console.error("Error fetching referral tier info:", error);
+      res.status(500).json({ message: "Failed to fetch referral tier info" });
     }
   });
 
@@ -192,6 +308,13 @@ export async function registerRoutes(app: Express): Promise<Server> {
           color: "from-blue-500 to-blue-600",
           duration: "2 min",
           url: "https://twitter.com/geodrop",
+          verificationType: "social" as const,
+          verificationData: {
+            platform: "twitter",
+            username: "geodrop",
+            action: "follow"
+          },
+          verificationInstructions: "After following @GeoDrop on Twitter, provide your Twitter username to verify the follow."
         },
         {
           title: "Share GeoDrop Post",
@@ -202,6 +325,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
           color: "from-pink-500 to-pink-600",
           duration: "5 min",
           url: "https://instagram.com/geodrop",
+          verificationType: "manual" as const,
+          verificationInstructions: "Share our Instagram post to your story, tag 3 friends, and submit a screenshot for manual verification."
         },
         {
           title: "Join Discord Community",
@@ -212,6 +337,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
           color: "from-purple-500 to-purple-600",
           duration: "3 min",
           url: "https://discord.gg/geodrop",
+          verificationType: "discord" as const,
+          verificationData: {
+            serverId: "geodrop-server",
+            requiredChannel: "general"
+          },
+          verificationInstructions: "Join our Discord server and introduce yourself in #general. Provide your Discord username for verification."
         },
         {
           title: "Join Telegram Channel",
@@ -222,6 +353,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
           color: "from-blue-400 to-blue-500",
           duration: "2 min",
           url: "https://t.me/geodrop",
+          verificationType: "telegram" as const,
+          verificationData: {
+            channelId: "@geodrop"
+          },
+          verificationInstructions: "Join our Telegram channel and provide your Telegram username for verification."
         },
         {
           title: "Refer 5 Friends",
@@ -231,6 +367,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
           icon: "fas fa-users",
           color: "from-green-500 to-green-600",
           duration: "Ongoing",
+          verificationType: "none" as const,
+          verificationInstructions: "Use your referral code to invite friends. Points are awarded automatically when friends sign up."
         },
         {
           title: "Connect Phantom Wallet",
@@ -240,6 +378,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
           icon: "fas fa-wallet",
           color: "from-purple-400 to-purple-500",
           duration: "1 min",
+          verificationType: "wallet" as const,
+          verificationInstructions: "Connect your Phantom wallet using the wallet connection feature. Verification is automatic."
         },
       ];
 
